@@ -1,0 +1,70 @@
+<?php
+// C:\xampp\htdocs\scs-group\login_process.php
+session_start();
+require_once 'config/database.php';
+
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    header("Location: index.php?error=invalid");
+    exit();
+}
+
+$email = filter_var($_POST['email'], FILTER_SANITIZE_EMAIL);
+$password = $_POST['password'];
+$remember = isset($_POST['remember']);
+
+// Validaciones básicas
+if (empty($email) || empty($password)) {
+    header("Location: index.php?error=empty");
+    exit();
+}
+
+try {
+    $database = new Database();
+    $db = $database->getConnection();
+    $query = "SELECT id, nombre, correo, password, rol, activo FROM usuarios WHERE correo = :email";
+    $stmt = $db->prepare($query);
+    $stmt->bindParam(':email', $email);
+    $stmt->execute();
+    
+    if ($stmt->rowCount() === 1) {
+        $user = $stmt->fetch(PDO::FETCH_ASSOC);
+        
+        // Verificar contraseña
+        if ($password === $user['password'] || password_verify($password, $user['password'])) {
+            // Verificar estado
+            if ($user['activo'] != 1) {
+                header("Location: index.php?error=inactive");
+                exit();
+            }
+            
+            // Configurar sesión
+            $_SESSION['user_id'] = $user['id'];
+            $_SESSION['user_nombre'] = $user['nombre'];
+            $_SESSION['user_email'] = $user['correo'];
+            $_SESSION['user_rol'] = $user['rol'];
+            $_SESSION['logged_in'] = true;
+            $_SESSION['login_time'] = time();
+            
+            // Cookie para "recordarme" (30 días)
+            if ($remember) {
+                setcookie('scs_remember', $user['id'], time() + (86400 * 30), "/");
+            }
+            
+            // Regenerar ID de sesión por seguridad
+            session_regenerate_id(true);
+            
+            // Redirigir al dashboard
+            header("Location: dashboard.php");
+            exit();
+        }
+    }
+    
+    // Si llegamos aquí, credenciales incorrectas
+    header("Location: index.php?error=invalid");
+    exit();
+    
+} catch (Exception $e) {
+    header("Location: index.php?error=server");
+    exit();
+}
+?>

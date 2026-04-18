@@ -1,0 +1,264 @@
+<?php
+// forgot-password.php
+require_once 'includes/session_init.php';
+
+// Redirigir si ya está logueado
+redirectIfAuthenticated();
+
+// Variables
+$error = '';
+$success = '';
+$email = '';
+
+if ($_SERVER["REQUEST_METHOD"] == "POST") {
+    $email = trim($_POST['email'] ?? '');
+
+    if (empty($email)) {
+        $error = "Por favor, introduce tu correo electrónico.";
+    } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        $error = "El formato del correo electrónico no es válido.";
+    } else {
+        require_once 'config/database.php';
+        
+        try {
+            $database = new Database();
+            $db = $database->getConnection();
+            
+            // 1. Verificar si el correo existe
+            $query = "SELECT id FROM usuarios WHERE correo = :email LIMIT 1";
+            $stmt = $db->prepare($query);
+            $stmt->bindParam(':email', $email);
+            $stmt->execute();
+            
+            if ($stmt->rowCount() > 0) {
+                $usuario = $stmt->fetch(PDO::FETCH_ASSOC);
+                
+                // 2. Generar un token único y seguro
+                $token = bin2hex(random_bytes(32));
+                $expiry = date('Y-m-d H:i:s', strtotime('+1 hour')); // El token expira en 1 hora
+                
+                // 3. Guardar el token en la base de datos
+                $updateQuery = "UPDATE usuarios SET reset_token = :token, reset_token_expires = :expiry WHERE id = :id";
+                $updateStmt = $db->prepare($updateQuery);
+                $updateStmt->bindParam(':token', $token);
+                $updateStmt->bindParam(':expiry', $expiry);
+                $updateStmt->bindParam(':id', $usuario['id']);
+                $updateStmt->execute();
+                
+                // 4. Enviar el correo electrónico con el enlace de restablecimiento
+                $resetLink = "http://" . $_SERVER['HTTP_HOST'] . dirname($_SERVER['PHP_SELF']) . "/reset-password.php?token=" . $token;
+                
+                // ¡IMPORTANTE! La función sendPasswordResetEmail es un placeholder.
+                // Debes configurarla con un servicio de correo real (PHPMailer, SendGrid, etc.).
+                if (sendPasswordResetEmail($email, $resetLink)) {
+                    $success = "Si el correo electrónico está registrado, recibirás un enlace para restablecer tu contraseña.";
+                } else {
+                    $error = "No se pudo enviar el correo de restablecimiento. Inténtalo de nuevo más tarde.";
+                    error_log("Error al enviar correo de reset a $email");
+                }
+            } else {
+                // Mensaje genérico para no revelar si el email existe o no (seguridad)
+                $success = "Si el correo electrónico está registrado, recibirás un enlace para restablecer tu contraseña.";
+            }
+            
+        } catch (PDOException $e) {
+            $error = "Error del sistema. Inténtalo más tarde.";
+            error_log("Error en forgot-password: " . $e->getMessage());
+        }
+    }
+}
+
+/**
+ * Función para enviar el correo de restablecimiento de contraseña.
+ * Versión mejorada con logging y modo desarrollo.
+ */
+function sendPasswordResetEmail($recipientEmail, $resetLink) {
+    // Para desarrollo: guardar en archivo de log
+    $logMessage = date('Y-m-d H:i:s') . " - Reset link for $recipientEmail: $resetLink\n";
+    
+    // Guardar en archivo de log
+    if (!is_dir('logs')) {
+        mkdir('logs', 0755, true);
+    }
+    file_put_contents('logs/password_reset.log', $logMessage, FILE_APPEND);
+    
+    // Mostrar en pantalla solo en modo desarrollo
+    if ((isset($_ENV['APP_ENV']) && $_ENV['APP_ENV'] === 'development') || 
+        (isset($_SERVER['APP_ENV']) && $_SERVER['APP_ENV'] === 'development')) {
+        echo "<div class='alert alert-info mt-3'>";
+        echo "<strong>DESARROLLO:</strong> Enlace de reset para <strong>" . htmlspecialchars($recipientEmail) . "</strong><br>";
+        echo "<a href='" . htmlspecialchars($resetLink) . "' target='_blank'>" . htmlspecialchars($resetLink) . "</a>";
+        echo "</div>";
+        return true;
+    }
+    
+    // Para producción: implementación con PHPMailer o similar
+    // Ejemplo con PHPMailer (requiere instalación vía composer):
+    /*
+    use PHPMailer\PHPMailer\PHPMailer;
+    use PHPMailer\PHPMailer\Exception;
+
+    $mail = new PHPMailer(true);
+    try {
+        $mail->isSMTP();
+        $mail->Host       = 'smtp.tu-proveedor.com'; // Servidor SMTP
+        $mail->SMTPAuth   = true;
+        $mail->Username   = 'tu_email@dominio.com';
+        $mail->Password   = 'tu_contraseña';
+        $mail->SMTPSecure = PHPMailer::ENCRYPTION_STARTTLS;
+        $mail->Port       = 587;
+
+        $mail->setFrom('no-reply@scsgroup.com', 'SCS Group');
+        $mail->addAddress($recipientEmail);
+
+        $mail->isHTML(true);
+        $mail->Subject = 'Restablecer tu contraseña de SCS Group';
+        $mail->Body    = "Hola,<br><br>Has solicitado restablecer tu contraseña. Haz clic en el siguiente enlace para continuar:<br><br><a href='{$resetLink}'>Restablecer Contraseña</a><br><br>Este enlace expirará en 1 hora.<br><br>Si no solicitaste esto, ignora este correo.";
+        
+        $mail->send();
+        return true;
+    } catch (Exception $e) {
+        return false;
+    }
+    */
+    
+    // ---- MODO DESARROLLO (alternativo) ----
+    // Si no hay configuración de entorno, asumimos desarrollo
+    error_log("Simulación de envío de email a: $recipientEmail");
+    return true;
+}
+?>
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Olvidé mi Contraseña - SCS Group</title>
+    <link rel="stylesheet" href="css/bootstrap.css">
+    <style>
+        /* Reutilizamos los estilos de index.php para consistencia */
+        body {
+            background: linear-gradient(135deg, #1a2980 0%, #26d0ce 100%);
+            height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-family: 'Poppins', sans-serif;
+        }
+        .login-container {
+            background: white;
+            border-radius: 15px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+            width: 100%;
+            max-width: 450px;
+            overflow: hidden;
+        }
+        .login-header {
+            background: #2c3e50;
+            color: white;
+            padding: 40px 30px;
+            text-align: center;
+        }
+        .login-header h1 {
+            font-size: 28px;
+            font-weight: 700;
+            margin: 0;
+        }
+        .login-header p {
+            margin: 10px 0 0 0;
+            opacity: 0.9;
+        }
+        .login-body {
+            padding: 40px;
+        }
+        .form-control {
+            border-radius: 8px;
+            padding: 12px 15px;
+            border: 2px solid #e0e0e0;
+            margin-bottom: 20px;
+        }
+        .btn-login {
+            background: #e74c3c; /* Color rojo para indicar acción de recuperación */
+            border: none;
+            color: white;
+            padding: 12px;
+            border-radius: 8px;
+            font-weight: 600;
+            font-size: 16px;
+            width: 100%;
+            transition: all 0.3s;
+            margin-bottom: 15px;
+        }
+        .btn-login:hover {
+            background: #c0392b;
+            transform: translateY(-2px);
+        }
+        .login-footer {
+            text-align: center;
+            padding: 20px;
+            background: #f8f9fa;
+            border-top: 1px solid #eee;
+        }
+        .alert {
+            border-radius: 8px;
+            border: none;
+            margin-bottom: 20px;
+        }
+        .text-center {
+            text-align: center;
+        }
+        .mt-3 {
+            margin-top: 15px;
+        }
+        .mb-0 {
+            margin-bottom: 0;
+        }
+        .text-muted {
+            color: #6c757d;
+        }
+    </style>
+</head>
+<body>
+    <div class="login-container">
+        <div class="login-header">
+            <h1>Recuperar Contraseña</h1>
+            <p>SCS Group</p>
+        </div>
+        
+        <div class="login-body">
+            <?php if ($error): ?>
+                <div class="alert alert-danger">
+                    <?php echo htmlspecialchars($error); ?>
+                </div>
+            <?php endif; ?>
+
+            <?php if ($success): ?>
+                <div class="alert alert-success">
+                    <?php echo htmlspecialchars($success); ?>
+                </div>
+            <?php else: ?>
+                <p>Introduce tu correo electrónico y te enviaremos un enlace para que restablezcas tu contraseña.</p>
+                <form method="POST" action="">
+                    <div class="form-group">
+                        <input type="email" name="email" class="form-control" 
+                               placeholder="Correo electrónico" required
+                               value="<?php echo htmlspecialchars($email); ?>">
+                    </div>
+                    
+                    <button type="submit" class="btn btn-login">Enviar Enlace de Recuperación</button>
+                </form>
+            <?php endif; ?>
+            
+            <div class="text-center mt-3">
+                <p><a href="index.php">Volver al Inicio de Sesión</a></p>
+            </div>
+        </div>
+        
+        <div class="login-footer">
+            <p class="mb-0 text-muted"><small>&copy; <?php echo date('Y'); ?> SCS Group</small></p>
+        </div>
+    </div>
+    <script src="js/jquery-3.4.1.min.js"></script>
+    <script src="js/bootstrap.js"></script>
+</body>
+</html>

@@ -1,0 +1,169 @@
+<?php
+/**
+ * API para Gestión de Usuarios - Adaptado a estructura SCS Group
+ */
+
+require_once __DIR__ . '/../includes/session_init.php';
+require_once __DIR__ . '/../includes/user_management.php';
+require_once __DIR__ . '/../includes/permissions.php';
+
+header('Content-Type: application/json');
+
+// Verificar que el usuario ha iniciado sesión
+requireLogin();
+
+// Obtener acción solicitada
+ $action = $_POST['action'] ?? $_GET['action'] ?? '';
+
+switch ($action) {
+    case 'get_current_user_permissions':
+        // Obtener permisos del usuario actual para el frontend
+        $currentUser = getCurrentUser();
+        if (!$currentUser) {
+            echo json_encode([
+                'success' => false,
+                'message' => 'Usuario no encontrado'
+            ]);
+            break;
+        }
+        
+        echo json_encode([
+            'success' => true,
+            'permissions' => [
+                'canEdit' => currentUserHasPermission('manage_calendar'),
+                'canViewCheques' => currentUserHasPermission('view_reports'),
+                'canViewPhotos' => currentUserHasPermission('view_reports'),
+                'canManageUsers' => currentUserHasPermission('manage_users'),
+                'canManageServices' => currentUserHasPermission('manage_services'),
+                'canManageCalendar' => currentUserHasPermission('manage_calendar'),
+                'canViewReports' => currentUserHasPermission('view_reports'),
+                'canManageWorkers' => currentUserHasPermission('manage_workers'),
+                'isAdmin' => isAdmin(),
+                'isSupervisor' => isSupervisor(),
+                'isWorker' => isWorker(),
+                'isUsuario' => !isAdmin() && !isSupervisor() && !isWorker(),
+                'level' => getRoleLevel($currentUser['rol'])
+            ]
+        ]);
+        break;
+        
+    case 'get_all_users':
+        // Solo admin puede ver todos los usuarios
+        requireFunctionPermission('manage_users');
+        
+        $users = getAllUsersWithDetails();
+        echo json_encode([
+            'success' => true,
+            'users' => $users
+        ]);
+        break;
+        
+    case 'get_user':
+        $userId = $_POST['user_id'] ?? $_GET['user_id'] ?? 0;
+        $currentUserId = getCurrentUser()['id'];
+        
+        // Verificar permisos para ver datos del usuario
+        if (!canAccessUserData($currentUserId, $userId)) {
+            http_response_code(403);
+            echo json_encode([
+                'success' => false,
+                'message' => 'No tienes permisos para ver este usuario'
+            ]);
+            break;
+        }
+        
+        $userData = getAccessibleUserData($currentUserId, $userId);
+        echo json_encode([
+            'success' => true,
+            'user' => $userData
+        ]);
+        break;
+        
+    case 'create_user':
+        // Solo admin puede crear usuarios
+        requireFunctionPermission('manage_users');
+        
+        $result = createUser($_POST);
+        echo json_encode($result);
+        break;
+        
+    case 'update_user':
+        $userId = $_POST['user_id'] ?? 0;
+        $currentUserId = getCurrentUser()['id'];
+        
+        // Verificar permisos para modificar el usuario
+        if (!canModifyUserData($currentUserId, $userId)) {
+            http_response_code(403);
+            echo json_encode([
+                'success' => false,
+                'message' => 'No tienes permisos para modificar este usuario'
+            ]);
+            break;
+        }
+        
+        $result = updateUser($userId, $_POST);
+        echo json_encode($result);
+        break;
+        
+    case 'delete_user':
+        // Solo admin puede eliminar usuarios
+        requireFunctionPermission('manage_users');
+        
+        $userId = $_POST['user_id'] ?? 0;
+        $result = deleteUser($userId);
+        echo json_encode($result);
+        break;
+        
+    case 'change_supervisor':
+        // Solo admin puede cambiar supervisores
+        requireFunctionPermission('manage_users');
+        
+        $workerId = $_POST['worker_id'] ?? 0;
+        $supervisorId = $_POST['supervisor_id'] ?? 0;
+        
+        $result = assignSupervisorToWorker($workerId, $supervisorId);
+        echo json_encode([
+            'success' => $result,
+            'message' => $result ? 'Supervisor asignado correctamente' : 'Error al asignar supervisor'
+        ]);
+        break;
+        
+    case 'get_supervisors':
+        // Obtener lista de supervisores disponibles
+        $supervisors = getAvailableSupervisors();
+        echo json_encode([
+            'success' => true,
+            'supervisors' => $supervisors
+        ]);
+        break;
+        
+    case 'get_supervisor_workers':
+        // Obtener trabajadores asignados a un supervisor
+        $supervisorId = $_POST['supervisor_id'] ?? getCurrentUser()['id'];
+        
+        // Verificar que el usuario actual es el supervisor o un admin
+        if ($supervisorId != getCurrentUser()['id'] && !isAdmin()) {
+            http_response_code(403);
+            echo json_encode([
+                'success' => false,
+                'message' => 'No tienes permisos para ver estos trabajadores'
+            ]);
+            break;
+        }
+        
+        $workers = getSupervisorWorkers($supervisorId);
+        echo json_encode([
+            'success' => true,
+            'workers' => $workers
+        ]);
+        break;
+        
+    default:
+        http_response_code(400);
+        echo json_encode([
+            'success' => false,
+            'message' => 'Acción no válida'
+        ]);
+        break;
+}
+?>

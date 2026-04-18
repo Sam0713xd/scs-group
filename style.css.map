@@ -1,0 +1,22 @@
+<?php
+// config/paths.php
+
+// Detectar la profundidad del directorio actual
+function getBasePath() {
+    $current_path = dirname($_SERVER['PHP_SELF']);
+    $path_depth = substr_count($current_path, '/') - 1;
+    $base_path = str_repeat('../', $path_depth);
+    
+    // Si estamos en la raíz, no necesitamos ../
+    if ($path_depth == 0) {
+        $base_path = '';
+    }
+    
+    return $base_path;
+}
+
+// Función para generar URL completa
+function url($path) {
+    return getBasePath() . ltrim($path, '/');
+}
+?>

@@ -1,0 +1,120 @@
+<?php
+// config/database.php
+class Database {
+    // Configuración por defecto (Desarrollo - XAMPP)
+    private $host = 'localhost';
+    private $db_name = 'scs_group';
+    private $username = 'root';
+    private $password = '';
+    public $conn;
+    
+    // Constantes para entornos (opcional, para mayor claridad)
+    const ENV_PRODUCTION = 'production';
+    const ENV_DEVELOPMENT = 'development';
+    
+    /**
+     * Constructor opcional para configurar según entorno
+     * 
+     * @param string $environment Entorno: 'production' o 'development'
+     */
+    public function __construct($environment = null) {
+        if ($environment === self::ENV_PRODUCTION) {
+            $this->setProductionConfig();
+        } elseif ($environment === self::ENV_DEVELOPMENT) {
+            $this->setDevelopmentConfig();
+        }
+        // Si no se especifica, usa las configuraciones por defecto (desarrollo)
+    }
+    
+    /**
+     * Configuración para entorno de producción
+     */
+    private function setProductionConfig() {
+        $this->host = 'localhost'; // O el host de tu proveedor
+        $this->db_name = 'tu_base_de_datos_real';
+        $this->username = 'tu_usuario_real';
+        $this->password = 'tu_contraseña_real';
+    }
+    
+    /**
+     * Configuración para entorno de desarrollo (XAMPP)
+     */
+    private function setDevelopmentConfig() {
+        $this->host = 'localhost';
+        $this->db_name = 'scs_group';
+        $this->username = 'root';
+        $this->password = '';
+    }
+    
+    /**
+     * Método para configurar manualmente (si no se usa el constructor)
+     * 
+     * @param string $host
+     * @param string $db_name
+     * @param string $username
+     * @param string $password
+     */
+    public function setConfig($host, $db_name, $username, $password) {
+        $this->host = $host;
+        $this->db_name = $db_name;
+        $this->username = $username;
+        $this->password = $password;
+    }
+    
+    /**
+     * Obtiene la conexión a la base de datos
+     * 
+     * @return PDO|null Retorna la conexión PDO o null en caso de error
+     */
+    public function getConnection() {
+        $this->conn = null;
+        
+        try {
+            $dsn = "mysql:host=" . $this->host . 
+                   ";dbname=" . $this->db_name . 
+                   ";charset=utf8mb4";
+            
+            $this->conn = new PDO($dsn, $this->username, $this->password);
+            
+            // Configurar atributos de PDO
+            $this->conn->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+            $this->conn->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
+            $this->conn->setAttribute(PDO::ATTR_EMULATE_PREPARES, false);
+            $this->conn->setAttribute(PDO::MYSQL_ATTR_INIT_COMMAND, "SET NAMES utf8mb4");
+            
+        } catch(PDOException $exception) {
+            // Log del error para desarrollo
+            error_log("[" . date('Y-m-d H:i:s') . "] Error de conexión PDO: " . 
+                     $exception->getMessage() . 
+                     " | DSN: mysql:host=" . $this->host . ";dbname=" . $this->db_name);
+            
+            // Mensaje amigable según entorno
+            if (php_sapi_name() === 'cli') {
+                // Si es consola
+                die("Error de conexión a la base de datos. Verifica la configuración.\n");
+            } else {
+                // Para navegador, mensaje genérico por seguridad
+                die("Error de conexión a la base de datos. Por favor, contacta al administrador.");
+            }
+        }
+        
+        return $this->conn;
+    }
+    
+    /**
+     * Cierra la conexión (si es necesario)
+     */
+    public function closeConnection() {
+        $this->conn = null;
+    }
+    
+    /**
+     * Verifica si la conexión está activa
+     * 
+     * @return bool
+     */
+    public function isConnected() {
+        return $this->conn !== null;
+    }
+}
+?>

@@ -1,0 +1,677 @@
+<?php
+/**
+ * Sistema Integrado de Gestión de Roles y Permisos
+ * Combina funcionalidades de verificación de permisos y gestión de roles
+ */
+
+// Definición de roles y sus niveles de acceso
+define('ROLES', [
+    'admin' => [
+        'level' => 100,
+        'name' => 'Administrador',
+        'description' => 'Acceso total al sistema',
+        'permissions' => [
+            'manage_users' => true,
+            'manage_workers' => true,
+            'manage_supervisors' => true,
+            'view_all_data' => true,
+            'export_data' => true,
+            'manage_projects' => true,
+            'manage_services' => true,
+            'manage_calendar' => true,
+            'view_reports' => true,
+            'manage_locations' => true,
+            'create_projects' => true,
+            'edit_projects' => true,
+            'delete_projects' => true,
+            'manage_projects' => true
+        ]
+    ],
+    'supervisor' => [
+        'level' => 50,
+        'name' => 'Supervisor',
+        'description' => 'Gestiona equipos y proyectos',
+        'permissions' => [
+            'manage_workers' => true,
+            'view_team_data' => true,
+            'manage_projects' => true,
+            'view_reports' => true,
+            'manage_locations' => true,
+            'view_projects' => true,
+            'create_projects' => true,
+            'edit_projects' => true,
+            'manage_team' => true
+        ]
+    ],
+    'trabajador' => [
+        'level' => 25,
+        'name' => 'Trabajador',
+        'description' => 'Acceso limitado a funciones específicas',
+        'permissions' => [
+            'view_own_data' => true,
+            'update_location' => true,
+            'manage_work_sessions' => true,
+            'track_location' => true,
+            'start_stop_work' => true,
+            'manage_breaks' => true,
+            'view_assigned_projects' => true
+        ]
+    ],
+    'usuario' => [
+        'level' => 10,
+        'name' => 'Usuario',
+        'description' => 'Usuario básico',
+        'permissions' => [
+            'view_own_data' => true
+        ]
+    ]
+]);
+
+// ==================== FUNCIONES PRINCIPALES DE VERIFICACIÓN ====================
+
+/**
+ * Verificar si el usuario actual tiene un permiso específico (versión mejorada)
+ */
+function hasPermission($permission) {
+    // Obtener usuario actual desde session_init.php
+    $user = getCurrentUser();
+    if (!$user) {
+        return false;
+    }
+    
+    $userRole = $user['rol'] ?? '';
+    
+    // Usar la definición de ROLES para verificar permisos
+    if (isset(ROLES[$userRole]) && isset(ROLES[$userRole]['permissions'][$permission])) {
+        return ROLES[$userRole]['permissions'][$permission];
+    }
+    
+    return false;
+}
+
+/**
+ * Verificar si un usuario específico tiene un permiso específico
+ */
+function userHasPermission($userId, $permission) {
+    $user = getUserById($userId);
+    if (!$user) return false;
+    
+    $role = $user['rol'] ?? '';
+    return isset(ROLES[$role]['permissions'][$permission]) && ROLES[$role]['permissions'][$permission];
+}
+
+/**
+ * Verificar si el usuario actual tiene un permiso específico (alias)
+ */
+function currentUserHasPermission($permission) {
+    return hasPermission($permission);
+}
+
+/**
+ * Verificar si el usuario actual tiene un rol específico
+ */
+function hasRole($role) {
+    $user = getCurrentUser();
+    if (!$user) {
+        return false;
+    }
+    
+    return ($user['rol'] ?? '') === $role;
+}
+
+/**
+ * Obtener el nivel de acceso de un rol
+ */
+function getRoleLevel($role) {
+    return ROLES[$role]['level'] ?? 0;
+}
+
+/**
+ * Verificar si un rol puede acceder a una función de otro rol
+ */
+function canAccessRole($userRole, $targetRole) {
+    return getRoleLevel($userRole) >= getRoleLevel($targetRole);
+}
+
+// ==================== FUNCIONES DE USUARIO ====================
+
+// NOTA: La función getCurrentUser() ya está definida en session_init.php
+// Se elimina la definición duplicada para evitar conflictos
+
+/**
+ * Obtener el rol de un usuario por su ID
+ */
+function getUserRole($userId) {
+    global $db;
+    
+    if (!isset($db)) {
+        // Intentar usar PDO si existe
+        global $pdo;
+        if (isset($pdo)) {
+            try {
+                $stmt = $pdo->prepare("SELECT rol FROM usuarios WHERE id = ?");
+                $stmt->execute([$userId]);
+                $result = $stmt->fetch(PDO::FETCH_ASSOC);
+                return $result ? $result['rol'] : null;
+            } catch (Exception $e) {
+                error_log("Error obteniendo rol del usuario: " . $e->getMessage());
+                return null;
+            }
+        }
+        return null;
+    }
+    
+    try {
+        $query = "SELECT rol FROM usuarios WHERE id = :id";
+        $stmt = $db->prepare($query);
+        $stmt->bindParam(':id', $userId);
+        $stmt->execute();
+        
+        $result = $stmt->fetch(PDO::FETCH_ASSOC);
+        return $result ? $result['rol'] : null;
+    } catch (Exception $e) {
+        error_log("Error obteniendo rol del usuario: " . $e->getMessage());
+        return null;
+    }
+}
+
+/**
+ * Verificar si un usuario es administrador
+ */
+function isAdmin($userId = null) {
+    if ($userId === null) {
+        $current_user = getCurrentUser();
+        $userId = $current_user['id'] ?? null;
+    }
+    
+    return getUserRole($userId) === 'admin';
+}
+
+/**
+ * Verificar si un usuario es supervisor
+ */
+function isSupervisor($userId = null) {
+    if ($userId === null) {
+        $current_user = getCurrentUser();
+        $userId = $current_user['id'] ?? null;
+    }
+    
+    return getUserRole($userId) === 'supervisor';
+}
+
+/**
+ * Verificar si un usuario es trabajador
+ */
+function isWorker($userId = null) {
+    if ($userId === null) {
+        $current_user = getCurrentUser();
+        $userId = $current_user['id'] ?? null;
+    }
+    
+    return getUserRole($userId) === 'trabajador';
+}
+
+/**
+ * Obtener usuario por ID
+ */
+function getUserById($userId) {
+    global $db;
+    
+    // Primero intentar con $db
+    if (isset($db)) {
+        try {
+            $query = "SELECT id, nombre, correo, rol, activo FROM usuarios WHERE id = :id";
+            $stmt = $db->prepare($query);
+            $stmt->bindParam(':id', $userId);
+            $stmt->execute();
+            
+            return $stmt->fetch(PDO::FETCH_ASSOC);
+        } catch (Exception $e) {
+            error_log("Error obteniendo usuario por ID: " . $e->getMessage());
+        }
+    }
+    
+    // Si no funciona, intentar con $pdo
+    global $pdo;
+    if (isset($pdo)) {
+        try {
+            $stmt = $pdo->prepare("SELECT id, nombre, correo, rol, activo FROM usuarios WHERE id = ?");
+            $stmt->execute([$userId]);
+            return $stmt->fetch(PDO::FETCH_ASSOC);
+        } catch (Exception $e) {
+            error_log("Error obteniendo usuario por ID: " . $e->getMessage());
+        }
+    }
+    
+    return null;
+}
+
+// ==================== FUNCIONES DE CONTROL DE ACCESO ====================
+
+/**
+ * Verificar si el usuario actual tiene acceso a una página específica
+ */
+function requirePagePermission($permission) {
+    if (!currentUserHasPermission($permission)) {
+        $_SESSION['error'] = "Acceso denegado a esta sección";
+        header("Location: dashboard.php");
+        exit();
+    }
+}
+
+/**
+ * Verificar si el usuario actual tiene acceso a una función específica
+ */
+function requireFunctionPermission($permission) {
+    if (!currentUserHasPermission($permission)) {
+        http_response_code(403);
+        echo json_encode([
+            'success' => false,
+            'message' => 'No tienes permisos para realizar esta acción'
+        ]);
+        exit();
+    }
+}
+
+/**
+ * Verificar si un usuario puede ver/editar datos de otro usuario
+ */
+function canAccessUserData($viewerId, $targetUserId) {
+    // Un usuario siempre puede ver sus propios datos
+    if ($viewerId == $targetUserId) {
+        return true;
+    }
+    
+    $viewerRole = getUserRole($viewerId);
+    $targetRole = getUserRole($targetUserId);
+    
+    // Admin puede ver todos los datos
+    if ($viewerRole === 'admin') {
+        return true;
+    }
+    
+    // Supervisor puede ver datos de sus trabajadores
+    if ($viewerRole === 'supervisor' && $targetRole === 'trabajador') {
+        $supervisorWorkers = getSupervisorWorkers($viewerId);
+        foreach ($supervisorWorkers as $worker) {
+            if ($worker['id'] == $targetUserId) {
+                return true;
+            }
+        }
+    }
+    
+    return false;
+}
+
+/**
+ * Verificar si un usuario puede modificar datos de otro usuario
+ */
+function canModifyUserData($modifierId, $targetUserId) {
+    // Un usuario no puede modificar su propio rol
+    if ($modifierId == $targetUserId) {
+        return false;
+    }
+    
+    $modifierRole = getUserRole($modifierId);
+    $targetRole = getUserRole($targetUserId);
+    
+    // Solo admin puede modificar roles
+    if ($modifierRole !== 'admin') {
+        return false;
+    }
+    
+    // Admin no puede modificar a otros admin (a menos que sea un superadmin)
+    if ($targetRole === 'admin') {
+        return false;
+    }
+    
+    return true;
+}
+
+/**
+ * Obtener los datos que un usuario puede ver de otro usuario
+ */
+function getAccessibleUserData($viewerId, $targetUserId) {
+    if (!canAccessUserData($viewerId, $targetUserId)) {
+        return null;
+    }
+    
+    $targetUser = getUserById($targetUserId);
+    if (!$targetUser) {
+        return null;
+    }
+    
+    $viewerRole = getUserRole($viewerId);
+    
+    // Si es admin, puede ver todo
+    if ($viewerRole === 'admin') {
+        return $targetUser;
+    }
+    
+    // Si es supervisor viendo a su trabajador, ocultar información sensible
+    if ($viewerRole === 'supervisor') {
+        return [
+            'id' => $targetUser['id'],
+            'nombre' => $targetUser['nombre'],
+            'correo' => $targetUser['correo'],
+            'rol' => $targetUser['rol'],
+            'activo' => $targetUser['activo']
+        ];
+    }
+    
+    // Para otros casos, devolver información básica
+    return [
+        'id' => $targetUser['id'],
+        'nombre' => $targetUser['nombre'],
+        'rol' => $targetUser['rol']
+    ];
+}
+
+// ==================== FUNCIONES DE GESTIÓN DE ROLES ====================
+
+/**
+ * Obtener la jerarquía de roles (de mayor a menor nivel)
+ */
+function getRoleHierarchy() {
+    $roles = ROLES;
+    uasort($roles, function($a, $b) {
+        return $b['level'] - $a['level'];
+    });
+    
+    return array_keys($roles);
+}
+
+/**
+ * Obtener todos los usuarios con un rol específico
+ */
+function getUsersByRole($role) {
+    global $pdo;
+    
+    if (!isset($pdo)) {
+        global $db;
+        if (!isset($db)) {
+            return [];
+        }
+        
+        try {
+            $query = "SELECT * FROM usuarios WHERE rol = :rol AND activo = 1 ORDER BY nombre";
+            $stmt = $db->prepare($query);
+            $stmt->bindParam(':rol', $role);
+            $stmt->execute();
+            return $stmt->fetchAll(PDO::FETCH_ASSOC);
+        } catch (Exception $e) {
+            error_log("Error obteniendo usuarios por rol: " . $e->getMessage());
+            return [];
+        }
+    }
+    
+    try {
+        $stmt = $pdo->prepare("SELECT * FROM usuarios WHERE rol = ? AND activo = 1 ORDER BY nombre");
+        $stmt->execute([$role]);
+        return $stmt->fetchAll();
+    } catch (Exception $e) {
+        error_log("Error obteniendo usuarios por rol: " . $e->getMessage());
+        return [];
+    }
+}
+
+/**
+ * Cambiar el rol de un usuario
+ */
+function changeUserRole($userId, $newRole) {
+    global $pdo;
+    
+    if (!isset(ROLES[$newRole])) {
+        return false;
+    }
+    
+    if (!isset($pdo)) {
+        global $db;
+        if (!isset($db)) {
+            return false;
+        }
+        
+        try {
+            $query = "UPDATE usuarios SET rol = :rol WHERE id = :id";
+            $stmt = $db->prepare($query);
+            $stmt->bindParam(':rol', $newRole);
+            $stmt->bindParam(':id', $userId);
+            return $stmt->execute();
+        } catch (Exception $e) {
+            error_log("Error cambiando rol de usuario: " . $e->getMessage());
+            return false;
+        }
+    }
+    
+    try {
+        $stmt = $pdo->prepare("UPDATE usuarios SET rol = ? WHERE id = ?");
+        return $stmt->execute([$newRole, $userId]);
+    } catch (Exception $e) {
+        error_log("Error cambiando rol de usuario: " . $e->getMessage());
+        return false;
+    }
+}
+
+/**
+ * Obtener supervisores disponibles para asignar a trabajadores
+ */
+function getAvailableSupervisors() {
+    return getUsersByRole('supervisor');
+}
+
+// ==================== FUNCIONES DE GESTIÓN DE EQUIPOS ====================
+
+/**
+ * Obtener los trabajadores de un supervisor
+ */
+function getSupervisorWorkers($supervisorId) {
+    global $db;
+    
+    // Primero intentar con $db
+    if (isset($db)) {
+        try {
+            $query = "SELECT u.id, u.nombre, u.correo, u.rol, u.activo
+                      FROM trabajador_supervisor ts 
+                      JOIN usuarios u ON ts.trabajador_id = u.id 
+                      WHERE ts.supervisor_id = :supervisor_id AND ts.activo = 1";
+            $stmt = $db->prepare($query);
+            $stmt->bindParam(':supervisor_id', $supervisorId);
+            $stmt->execute();
+            
+            return $stmt->fetchAll(PDO::FETCH_ASSOC);
+        } catch (Exception $e) {
+            error_log("Error obteniendo trabajadores del supervisor: " . $e->getMessage());
+        }
+    }
+    
+    // Si no funciona, intentar con $pdo
+    global $pdo;
+    if (isset($pdo)) {
+        try {
+            $stmt = $pdo->prepare("
+                SELECT u.* FROM usuarios u 
+                JOIN trabajador_supervisor ts ON u.id = ts.trabajador_id 
+                WHERE ts.supervisor_id = ? AND ts.activo = 1 AND u.activo = 1
+            ");
+            $stmt->execute([$supervisorId]);
+            return $stmt->fetchAll();
+        } catch (Exception $e) {
+            error_log("Error obteniendo trabajadores del supervisor: " . $e->getMessage());
+        }
+    }
+    
+    return [];
+}
+
+/**
+ * Asignar un supervisor a un trabajador
+ */
+function assignSupervisorToWorker($workerId, $supervisorId) {
+    global $pdo;
+    
+    // Verificar que el trabajador y el supervisor existen y tienen los roles correctos
+    $worker = getUserById($workerId);
+    $supervisor = getUserById($supervisorId);
+    
+    if (!$worker || !$supervisor || $worker['rol'] !== 'trabajador' || $supervisor['rol'] !== 'supervisor') {
+        return false;
+    }
+    
+    if (!isset($pdo)) {
+        global $db;
+        if (!isset($db)) {
+            return false;
+        }
+        
+        try {
+            // Eliminar asignaciones anteriores
+            $query = "DELETE FROM trabajador_supervisor WHERE trabajador_id = :worker_id";
+            $stmt = $db->prepare($query);
+            $stmt->bindParam(':worker_id', $workerId);
+            $stmt->execute();
+            
+            // Crear nueva asignación
+            $query = "INSERT INTO trabajador_supervisor (trabajador_id, supervisor_id, activo) VALUES (:worker_id, :supervisor_id, 1)";
+            $stmt = $db->prepare($query);
+            $stmt->bindParam(':worker_id', $workerId);
+            $stmt->bindParam(':supervisor_id', $supervisorId);
+            return $stmt->execute();
+        } catch (Exception $e) {
+            error_log("Error asignando supervisor a trabajador: " . $e->getMessage());
+            return false;
+        }
+    }
+    
+    try {
+        // Eliminar asignaciones anteriores
+        $stmt = $pdo->prepare("DELETE FROM trabajador_supervisor WHERE trabajador_id = ?");
+        $stmt->execute([$workerId]);
+        
+        // Crear nueva asignación
+        $stmt = $pdo->prepare("INSERT INTO trabajador_supervisor (trabajador_id, supervisor_id, activo) VALUES (?, ?, 1)");
+        return $stmt->execute([$workerId, $supervisorId]);
+    } catch (Exception $e) {
+        error_log("Error asignando supervisor a trabajador: " . $e->getMessage());
+        return false;
+    }
+}
+
+/**
+ * Obtener el supervisor asignado a un trabajador
+ */
+function getWorkerSupervisor($workerId) {
+    global $pdo;
+    
+    if (!isset($pdo)) {
+        global $db;
+        if (!isset($db)) {
+            return null;
+        }
+        
+        try {
+            $query = "SELECT u.* FROM usuarios u 
+                      JOIN trabajador_supervisor ts ON u.id = ts.supervisor_id 
+                      WHERE ts.trabajador_id = :worker_id AND ts.activo = 1";
+            $stmt = $db->prepare($query);
+            $stmt->bindParam(':worker_id', $workerId);
+            $stmt->execute();
+            return $stmt->fetch(PDO::FETCH_ASSOC);
+        } catch (Exception $e) {
+            error_log("Error obteniendo supervisor del trabajador: " . $e->getMessage());
+            return null;
+        }
+    }
+    
+    try {
+        $stmt = $pdo->prepare("
+            SELECT u.* FROM usuarios u 
+            JOIN trabajador_supervisor ts ON u.id = ts.supervisor_id 
+            WHERE ts.trabajador_id = ? AND ts.activo = 1
+        ");
+        $stmt->execute([$workerId]);
+        return $stmt->fetch();
+    } catch (Exception $e) {
+        error_log("Error obteniendo supervisor del trabajador: " . $e->getMessage());
+        return null;
+    }
+}
+
+// ==================== FUNCIONES AUXILIARES ====================
+
+/**
+ * Verificar si el usuario actual tiene acceso a una sección específica
+ */
+function canAccessSection($section) {
+    $user = getCurrentUser();
+    if (!$user) {
+        return false;
+    }
+    
+    $role = $user['rol'];
+    
+    $sectionsByRole = [
+        'admin' => ['dashboard', 'workers', 'projects', 'reports', 'supervisors', 'settings'],
+        'supervisor' => ['dashboard', 'workers', 'projects', 'reports'],
+        'trabajador' => ['dashboard', 'my_work', 'my_projects']
+    ];
+    
+    if (!isset($sectionsByRole[$role])) {
+        return false;
+    }
+    
+    return in_array($section, $sectionsByRole[$role]);
+}
+
+/**
+ * Verificar permisos múltiples (todos deben ser verdaderos)
+ */
+function hasAllPermissions($permissions) {
+    foreach ($permissions as $permission) {
+        if (!hasPermission($permission)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * Verificar permisos múltiples (al menos uno debe ser verdadero)
+ */
+function hasAnyPermission($permissions) {
+    foreach ($permissions as $permission) {
+        if (hasPermission($permission)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * Obtener información detallada de un rol
+ */
+function getRoleInfo($role) {
+    return ROLES[$role] ?? null;
+}
+
+/**
+ * Obtener todos los roles disponibles
+ */
+function getAllRoles() {
+    return array_keys(ROLES);
+}
+
+/**
+ * Obtener roles a los que un usuario puede asignar (basado en su nivel)
+ */
+function getAssignableRoles($userRole) {
+    $userLevel = getRoleLevel($userRole);
+    $assignableRoles = [];
+    
+    foreach (ROLES as $role => $info) {
+        if ($info['level'] < $userLevel) {
+            $assignableRoles[$role] = $info['name'];
+        }
+    }
+    
+    return $assignableRoles;
+}

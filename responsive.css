@@ -1,0 +1,169 @@
+<?php
+// config/config.php
+
+// Configuración de entorno
+define('ENVIRONMENT', 'development'); // Cambiar a 'production' en servidor real
+
+// Configuración del sitio
+define('SITE_NAME', 'SCS Group');
+define('SITE_URL', 'http://localhost/scs-group'); // Cambiar según tu configuración
+define('BASE_URL', '/scs-group/');
+define('SITE_PATH', __DIR__ . '/..');
+
+// Configuración de base de datos
+define('DB_HOST', 'localhost');
+define('DB_NAME', 'scs_group'); // CORREGIDO: era 'scs_group_db'
+define('DB_USER', 'root');
+define('DB_PASS', '');
+define('DB_CHARSET', 'utf8mb4');
+
+// Configuración de seguridad
+define('SESSION_TIMEOUT', 1800); // 30 minutos en segundos
+define('PASSWORD_MIN_LENGTH', 6);
+define('MAX_LOGIN_ATTEMPTS', 5);
+define('LOGIN_LOCKOUT_TIME', 900); // 15 minutos en segundos
+
+// Configuración de email (para producción)
+define('SMTP_HOST', 'smtp.gmail.com');
+define('SMTP_PORT', 587);
+define('SMTP_USER', 'tucorreo@gmail.com');
+define('SMTP_PASS', 'tucontraseña');
+define('FROM_EMAIL', 'noreply@scsgroup.com');
+define('FROM_NAME', 'SCS Group');
+
+// Configuración de archivos
+define('UPLOAD_MAX_SIZE', 5242880); // 5MB
+define('ALLOWED_EXTENSIONS', ['jpg', 'jpeg', 'png', 'gif', 'pdf']);
+define('UPLOAD_PATH', SITE_PATH . '/uploads');
+
+// Configuración de tiempo
+date_default_timezone_set('America/Bogota');
+
+// Manejo de errores según entorno
+if (ENVIRONMENT === 'development') {
+    // Desarrollo: mostrar todos los errores
+    ini_set('display_errors', 1);
+    ini_set('display_startup_errors', 1);
+    error_reporting(E_ALL);
+    
+    // Crear directorio de logs si no existe
+    if (!file_exists(SITE_PATH . '/logs')) {
+        mkdir(SITE_PATH . '/logs', 0755, true);
+    }
+    
+    // Configurar logging
+    ini_set('log_errors', 1);
+    ini_set('error_log', SITE_PATH . '/logs/php_errors.log');
+    
+} else {
+    // Producción: ocultar errores
+    ini_set('display_errors', 0);
+    ini_set('display_startup_errors', 0);
+    error_reporting(0);
+    
+    // Solo loguear errores críticos
+    ini_set('log_errors', 1);
+    ini_set('error_log', SITE_PATH . '/logs/php_errors.log');
+}
+
+// Función para formatear fechas
+function formatDate($date, $format = 'd/m/Y H:i:s') {
+    if (empty($date)) return '';
+    
+    $date_obj = new DateTime($date);
+    return $date_obj->format($format);
+}
+
+// Función para sanitizar entrada
+function sanitize($input) {
+    if (is_array($input)) {
+        return array_map('sanitize', $input);
+    }
+    
+    return htmlspecialchars(trim($input), ENT_QUOTES, 'UTF-8');
+}
+
+// Función para validar email
+function isValidEmail($email) {
+    return filter_var($email, FILTER_VALIDATE_EMAIL);
+}
+
+// Función para generar token CSRF
+function generateCSRFToken() {
+    if (!isset($_SESSION['csrf_token'])) {
+        $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+    }
+    return $_SESSION['csrf_token'];
+}
+
+// Función para validar token CSRF
+function validateCSRFToken($token) {
+    if (!isset($_SESSION['csrf_token']) || $token !== $_SESSION['csrf_token']) {
+        return false;
+    }
+    return true;
+}
+
+// Función para enviar email (simplificada para desarrollo)
+function sendEmail($to, $subject, $body, $is_html = true) {
+    if (ENVIRONMENT === 'development') {
+        // En desarrollo, guardar en log
+        $log_message = "Email simulado:\n";
+        $log_message .= "Para: $to\n";
+        $log_message .= "Asunto: $subject\n";
+        $log_message .= "Cuerpo:\n$body\n";
+        $log_message .= str_repeat('-', 50) . "\n";
+        
+        error_log($log_message, 3, SITE_PATH . '/logs/emails.log');
+        return true;
+    }
+    
+    // En producción, usar PHPMailer o similar
+    // (Implementar según tu configuración de hosting)
+    
+    return false;
+}
+
+// Función para redirigir con mensaje
+function redirectWithMessage($url, $type, $message) {
+    $_SESSION['flash_message'] = [
+        'type' => $type,
+        'text' => $message
+    ];
+    header("Location: $url");
+    exit();
+}
+
+// Función para mostrar mensajes flash
+function displayFlashMessage() {
+    if (isset($_SESSION['flash_message'])) {
+        $message = $_SESSION['flash_message'];
+        unset($_SESSION['flash_message']);
+        
+        $alert_class = '';
+        switch ($message['type']) {
+            case 'success': $alert_class = 'alert-success'; break;
+            case 'error': $alert_class = 'alert-danger'; break;
+            case 'warning': $alert_class = 'alert-warning'; break;
+            case 'info': $alert_class = 'alert-info'; break;
+            default: $alert_class = 'alert-info';
+        }
+        
+        return '<div class="alert ' . $alert_class . ' alert-dismissible fade show" role="alert">
+                  ' . htmlspecialchars($message['text']) . '
+                  <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                </div>';
+    }
+    return '';
+}
+
+// Inicialización
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
+
+// Generar token CSRF si no existe
+if (!isset($_SESSION['csrf_token'])) {
+    generateCSRFToken();
+}
+?>
